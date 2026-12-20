@@ -1,0 +1,8 @@
+{
+  "name": "SKALA — Архитектура частных резиденций",
+  "description": "Архитектурное бюро загородных домов и консольных вилл на скалах, горных склонах, в хвойных лесах и у воды.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

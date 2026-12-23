@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUpRight, Moon, Sun, Sunrise } from 'lucide-react';
+import { ArrowUpRight, Moon, Sun, Sunrise } from 'lucide-react';
 import { HERO_ASSETS } from '../data/residences';
 import { ArchitecturalImage } from './ArchitecturalImage';
 
@@ -60,7 +60,7 @@ export function CliffsideScrollHero({
   const lightBlend = manualLight !== null ? manualLight : scrollProgress;
 
   // Smooth phase opacities for choreographed editorial copy
-  const dayCopyOpacity = Math.max(0, Math.min(1, 1 - lightBlend * 2.1));
+  const dayCopyOpacity = Math.max(0, Math.min(1, (0.55 - lightBlend) / 0.18));
   const nightCopyOpacity = Math.max(0, Math.min(1, (lightBlend - 0.42) * 2.2));
 
   // Compositor-only multi-layer parallax math
@@ -68,6 +68,10 @@ export function CliffsideScrollHero({
   const mediaShiftY = reducedMotion ? 0 : -lightBlend * 28;
   const horizonShiftY = reducedMotion ? 0 : lightBlend * 18;
   const frameScale = reducedMotion ? 1 : 1 + lightBlend * 0.025;
+  // The heading drops into the photographed horizon: a sloped clipping edge
+  // removes its lower strokes before the night chapter replaces it.
+  const headingSink = reducedMotion ? 0 : Math.min(scrollProgress / 0.3, 1) * 52;
+  const headingClip = reducedMotion ? 0 : Math.min(Math.max((scrollProgress - 0.06) / 0.18, 0), 1) * 100;
 
   const activeTimeLabel =
     lightBlend < 0.33 ? '16:40 · Дневной свет' : lightBlend < 0.72 ? '19:15 · Сумерки' : '21:30 · Ночной сценарий';
@@ -119,7 +123,7 @@ export function CliffsideScrollHero({
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'linear-gradient(105deg, rgba(9,10,12,0.88) 0%, rgba(9,10,12,0.56) 44%, rgba(9,10,12,0.18) 100%)',
+              'linear-gradient(105deg, rgba(9,10,12,0.58) 0%, rgba(9,10,12,0.25) 40%, rgba(9,10,12,0.03) 100%)',
           }}
         />
         <div
@@ -127,7 +131,7 @@ export function CliffsideScrollHero({
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'linear-gradient(to top, rgba(9,10,12,0.94) 0%, rgba(9,10,12,0.28) 38%, rgba(9,10,12,0.22) 100%)',
+              'linear-gradient(to top, rgba(9,10,12,0.68) 0%, rgba(9,10,12,0.12) 28%, transparent 58%)',
           }}
         />
 
@@ -148,19 +152,10 @@ export function CliffsideScrollHero({
         {/* Main Hero Editorial Content Stage */}
         <div className="relative z-10 h-full max-w-[1440px] mx-auto px-6 lg:px-12 flex flex-col justify-between pt-24 pb-8 md:pb-10">
           {/* Top quiet architectural coordinate line */}
-          <div className="flex items-center justify-between text-xs text-[#D6D3CD]/85">
-            <div className="flex items-center gap-2.5">
-              <span>Архитектурное бюро</span>
-              <span aria-hidden="true" className="text-[#C9975B]">·</span>
-              <span>Москва</span>
-              <span aria-hidden="true" className="text-[#C9975B]">·</span>
-              <span>Сочи</span>
-              <span aria-hidden="true" className="text-[#C9975B]">·</span>
-              <span>Алматы</span>
-            </div>
-            <div className="hidden sm:block font-mono text-xs tabular-nums text-[#D6D3CD]/80">
+          <div className="flex items-center justify-end text-xs text-[#D6D3CD]/85">
+            <span className="hidden sm:block font-mono text-xs tabular-nums text-[#D6D3CD]/80">
               {activeTimeLabel}
-            </div>
+            </span>
           </div>
 
           {/* Center dual-chapter editorial narrative */}
@@ -176,18 +171,16 @@ export function CliffsideScrollHero({
                 pointerEvents: dayCopyOpacity > 0.2 ? 'auto' : 'none',
               }}
             >
-              <p className="text-xs sm:text-sm font-medium text-[#C9975B] mb-4">
-                Частная архитектура сложного рельефа
-              </p>
-              <h1 className="font-display font-normal text-[#F4F2EE] leading-[1.03] tracking-[-0.015em] text-[clamp(2.65rem,5.4vw,4.9rem)]">
+              <h1
+                className="font-display font-normal text-[#F4F2EE] leading-[1.03] tracking-[-0.015em] text-[clamp(2.65rem,5.4vw,4.9rem)] will-change-transform"
+                style={{
+                  transform: `translate3d(0, ${headingSink}px, 0)`,
+                  clipPath: reducedMotion ? 'none' : `polygon(0 0, 100% 0, 100% ${100 - headingClip}%, 52% ${100 - headingClip + Math.min(headingClip, 100 - headingClip) * 0.15}%, 0 ${100 - headingClip + Math.min(headingClip, 100 - headingClip) * 0.3}%)`,
+                }}
+              >
                 Дома, вписанные в рельеф скал
               </h1>
-              <p className="mt-6 text-base sm:text-lg text-[#D6D3CD] leading-relaxed max-w-xl">
-                Проектируем и возводим консольные резиденции из архитектурного бетона,
-                бесрамного стекла и обожжённого кедра на обрывах, горных склонах и берегах озёр.
-              </p>
-
-              <div className="mt-8 flex flex-wrap items-center gap-5">
+              <div className="mt-6 flex flex-wrap items-center gap-5">
                 <button
                   type="button"
                   onClick={onExploreProjects}
@@ -196,10 +189,6 @@ export function CliffsideScrollHero({
                   Смотреть резиденции
                   <ArrowUpRight className="w-4 h-4" />
                 </button>
-                <span className="inline-flex items-center gap-2 text-xs text-[#D6D3CD]/80">
-                  <ArrowDown className="w-3.5 h-3.5 text-[#C9975B]" />
-                  Листайте вниз для ночного сценария
-                </span>
               </div>
             </div>
 
@@ -220,9 +209,8 @@ export function CliffsideScrollHero({
               <h2 className="font-display font-normal text-[#F4F2EE] leading-[1.05] tracking-[-0.015em] text-[clamp(2.4rem,4.8vw,4.3rem)]">
                 Свет как часть конструкции
               </h2>
-              <p className="mt-5 text-base sm:text-lg text-[#D6D3CD] leading-relaxed max-w-xl">
-                После заката встроенный контур 2700K подчёркивает девятиметровый вылет
-                бетонной плиты, оставляя интерьер открытым морскому горизонту.
+              <p className="mt-5 text-sm sm:text-base text-[#D6D3CD] leading-relaxed max-w-md">
+                После заката архитектура раскрывается в новом свете.
               </p>
 
               <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs sm:text-sm font-mono tabular-nums text-[#F4F2EE]/90">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Moon, Sun, Sunrise } from 'lucide-react';
 import { HERO_ASSETS } from '../data/residences';
 import { ArchitecturalImage } from './ArchitecturalImage';
@@ -8,14 +8,119 @@ interface CliffsideScrollHeroProps {
   onInspectFlagship: () => void;
 }
 
+interface Point {
+  x: number;
+  y: number;
+}
+
+interface HeroGeometry {
+  basePoints: Point[];
+  center: Point;
+  viewportCenter: Point;
+  fillScale: number;
+}
+
+const HERO_IMAGE_WIDTH = 1376;
+const HERO_IMAGE_HEIGHT = 768;
+
+// Bright ground-floor glazing of the night villa, normalized to the source image.
+const WINDOW_POLYGON_NORMALIZED: ReadonlyArray<readonly [number, number]> = [
+  [0.509, 0.459],
+  [0.586, 0.452],
+  [0.586, 0.561],
+  [0.509, 0.553],
+];
+
+const NIGHT_COMPLETE_AT = 0.44;
+const ENTRY_COMPLETE_AT = 0.85;
+
+const clamp01 = (value: number) => Math.min(Math.max(value, 0), 1);
+
+const smoothstep = (edge0: number, edge1: number, value: number) => {
+  const t = clamp01((value - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+};
+
+function computeHeroGeometry(width: number, height: number): HeroGeometry {
+  const safeWidth = Math.max(width, 1);
+  const safeHeight = Math.max(height, 1);
+  const coverScale = Math.max(
+    safeWidth / HERO_IMAGE_WIDTH,
+    safeHeight / HERO_IMAGE_HEIGHT,
+  );
+  const displayWidth = HERO_IMAGE_WIDTH * coverScale;
+  const displayHeight = HERO_IMAGE_HEIGHT * coverScale;
+  const offsetX = (safeWidth - displayWidth) / 2;
+  const offsetY = (safeHeight - displayHeight) / 2;
+
+  const basePoints = WINDOW_POLYGON_NORMALIZED.map(([u, v]) => ({
+    x: offsetX + u * displayWidth,
+    y: offsetY + v * displayHeight,
+  }));
+
+  let centerX = 0;
+  let centerY = 0;
+  for (const point of basePoints) {
+    centerX += point.x;
+    centerY += point.y;
+  }
+  centerX /= basePoints.length;
+  centerY /= basePoints.length;
+
+  const center = { x: centerX, y: centerY };
+  const viewportCenter = { x: safeWidth / 2, y: safeHeight / 2 };
+
+  let fillScale = 1;
+  for (let index = 0; index < basePoints.length; index += 1) {
+    const a = basePoints[index];
+    const b = basePoints[(index + 1) % basePoints.length];
+    const edgeX = b.x - a.x;
+    const edgeY = b.y - a.y;
+    const edgeLength = Math.hypot(edgeX, edgeY) || 1;
+    // Clockwise polygon in screen space: (-ey, ex) points inward.
+    const normalX = -edgeY / edgeLength;
+    const normalY = edgeX / edgeLength;
+    const edgeDistance =
+      normalX * (center.x - a.x) + normalY * (center.y - a.y);
+    if (edgeDistance <= 0) continue;
+
+    const corners: readonly (readonly [number, number])[] = [
+      [0, 0],
+      [safeWidth, 0],
+      [safeWidth, safeHeight],
+      [0, safeHeight],
+    ];
+    for (const [cornerX, cornerY] of corners) {
+      const signed =
+        normalX * (cornerX - viewportCenter.x) +
+        normalY * (cornerY - viewportCenter.y);
+      if (signed < 0) {
+        fillScale = Math.max(fillScale, -signed / edgeDistance);
+      }
+    }
+  }
+
+  return {
+    basePoints,
+    center,
+    viewportCenter,
+    fillScale: Math.max(fillScale * 1.03, 1),
+  };
+}
+
 export function CliffsideScrollHero({
   onExploreProjects,
   onInspectFlagship,
 }: CliffsideScrollHeroProps) {
   const containerRef = useRef<HTMLElement | null>(null);
-  const [scrollProgress, setScrollProgress] = useState(0);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [progress, setProgress] = useState(0);
   const [manualLight, setManualLight] = useState<number | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [viewport, setViewport] = useState(() => ({
+    width: typeof window === 'undefined' ? 1440 : window.innerWidth,
+    height: typeof window === 'undefined' ? 900 : window.innerHeight,
+  }));
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -26,86 +131,217 @@ export function CliffsideScrollHero({
   }, []);
 
   useEffect(() => {
-    let rafId = 0;
+    const stage = stageRef.current;
+    if (!stage) return;
 
-    const updateProgress = () => {
-      const el = containerRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const scrollable = Math.max(el.offsetHeight - window.innerHeight, 1);
-      const raw = Math.min(Math.max(-rect.top / scrollable, 0), 1);
-      setScrollProgress(raw);
+    const updateViewport = () => {
+      const width = stage.clientWidth;
+      const height = stage.clientHeight;
+      if (width <= 0 || height <= 0) return;
+      setViewport((previous) =>
+        previous.width === width && previous.height === height
+          ? previous
+          : { width, height },
+      );
     };
 
-    const handleScroll = () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        // Release manual override once the user actively scrolls through the hero
-        setManualLight(null);
-        updateProgress();
-      });
-    };
-
-    updateProgress();
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('resize', updateProgress, { passive: true });
+    updateViewport();
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(updateViewport)
+        : null;
+    observer?.observe(stage);
+    window.addEventListener('resize', updateViewport, { passive: true });
     return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      window.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('resize', updateProgress);
+      observer?.disconnect();
+      window.removeEventListener('resize', updateViewport);
     };
   }, []);
 
+  useEffect(() => {
+    let rafId = 0;
+    let running = false;
+    let disposed = false;
+    let target = 0;
+    let current = 0;
+
+    const measure = () => {
+      const el = containerRef.current;
+      if (!el) return target;
+      const rect = el.getBoundingClientRect();
+      const scrollable = Math.max(el.offsetHeight - window.innerHeight, 1);
+      return clamp01(-rect.top / scrollable);
+    };
+
+    const tick = () => {
+      rafId = 0;
+      if (disposed) return;
+      const delta = target - current;
+      if (reducedMotion || Math.abs(delta) < 0.0004) {
+        current = target;
+        running = false;
+        setProgress(target);
+        return;
+      }
+      current += delta * 0.14;
+      setProgress(current);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const schedule = () => {
+      if (disposed) return;
+      if (reducedMotion) {
+        current = target;
+        setProgress(target);
+        return;
+      }
+      if (running) return;
+      running = true;
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const handleScroll = () => {
+      target = measure();
+      // Release manual override once the user actively scrolls through the hero
+      setManualLight(null);
+      schedule();
+    };
+
+    const handleResize = () => {
+      target = measure();
+      schedule();
+    };
+
+    const initial = measure();
+    target = initial;
+    current = initial;
+    setProgress(initial);
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', handleResize, { passive: true });
+    return () => {
+      disposed = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [reducedMotion]);
+
+  const geometry = useMemo(
+    () => computeHeroGeometry(viewport.width, viewport.height),
+    [viewport.width, viewport.height],
+  );
+
   // Effective architectural lighting blend: 0 = daylight, 0.5 = dusk, 1 = night illumination
-  const lightBlend = manualLight !== null ? manualLight : scrollProgress;
+  const scrollLight = smoothstep(
+    0,
+    1,
+    clamp01(progress / NIGHT_COMPLETE_AT),
+  );
+  const lightBlend = manualLight !== null ? manualLight : scrollLight;
+
+  const entryRaw = reducedMotion
+    ? 0
+    : clamp01(
+        (progress - NIGHT_COMPLETE_AT) /
+          (ENTRY_COMPLETE_AT - NIGHT_COMPLETE_AT),
+      );
+  const entryEased = smoothstep(0, 1, entryRaw);
+
+  // Overlays retreat as the camera pushes into the lit interior.
+  const overlayVisibility = reducedMotion
+    ? 1
+    : 1 - smoothstep(0, 0.16, entryRaw);
+
+  let cameraTransform = 'none';
+  let cameraOrigin = `${geometry.center.x.toFixed(2)}px ${geometry.center.y.toFixed(2)}px`;
+  let clipPathValue = 'none';
+  let roomTransform = 'none';
+
+  if (!reducedMotion) {
+    const zoomScale = Math.exp(
+      entryEased * Math.log(Math.max(geometry.fillScale, 1)),
+    );
+    const currentCenterX =
+      geometry.center.x +
+      (geometry.viewportCenter.x - geometry.center.x) * entryEased;
+    const currentCenterY =
+      geometry.center.y +
+      (geometry.viewportCenter.y - geometry.center.y) * entryEased;
+    const translateX = currentCenterX - geometry.center.x;
+    const translateY = currentCenterY - geometry.center.y;
+
+    cameraTransform = `translate3d(${translateX.toFixed(3)}px, ${translateY.toFixed(
+      3,
+    )}px, 0) scale(${zoomScale.toFixed(5)})`;
+    cameraOrigin = `${geometry.center.x.toFixed(2)}px ${geometry.center.y.toFixed(2)}px`;
+
+    const projected = geometry.basePoints.map((point) => ({
+      x: currentCenterX + zoomScale * (point.x - geometry.center.x),
+      y: currentCenterY + zoomScale * (point.y - geometry.center.y),
+    }));
+    clipPathValue = `polygon(${projected
+      .map((point) => `${point.x.toFixed(2)}px ${point.y.toFixed(2)}px`)
+      .join(', ')})`;
+
+    const panX = geometry.viewportCenter.x - geometry.center.x;
+    const panY = geometry.viewportCenter.y - geometry.center.y;
+    const roomShiftX = -panX * entryEased * 0.14;
+    const roomShiftY = -panY * entryEased * 0.14;
+    const roomScale = 1.06 + entryEased * 0.08;
+    const rotationCorrection = (1 - entryEased) * -2.4;
+    const roomYaw = (1 - entryEased) * -1.8;
+    const roomPitch = (1 - entryEased) * 1.1;
+
+    roomTransform = `perspective(1400px) translate3d(${roomShiftX.toFixed(
+      2,
+    )}px, ${roomShiftY.toFixed(
+      2,
+    )}px, 0) rotateX(${roomPitch.toFixed(
+      3,
+    )}deg) rotateY(${roomYaw.toFixed(3)}deg) rotateZ(${rotationCorrection.toFixed(
+      3,
+    )}deg) scale(${roomScale.toFixed(4)})`;
+  }
+
+  const reducedInteriorOpacity = reducedMotion
+    ? smoothstep(NIGHT_COMPLETE_AT, NIGHT_COMPLETE_AT + 0.1, progress)
+    : 1;
 
   // Smooth phase opacities for choreographed editorial copy
   const dayCopyOpacity = Math.max(0, Math.min(1, (0.55 - lightBlend) / 0.18));
   const nightCopyOpacity = Math.max(0, Math.min(1, (lightBlend - 0.42) * 2.2));
 
   // Compositor-only multi-layer parallax math
-  const mediaScale = reducedMotion ? 1 : 1 + lightBlend * 0.08;
-  const mediaShiftY = reducedMotion ? 0 : -lightBlend * 28;
   const horizonShiftY = reducedMotion ? 0 : lightBlend * 18;
   const frameScale = reducedMotion ? 1 : 1 + lightBlend * 0.025;
   // The heading drops into the photographed horizon: a sloped clipping edge
   // removes its lower strokes before the night chapter replaces it.
-  const headingSink = reducedMotion ? 0 : Math.min(scrollProgress / 0.3, 1) * 52;
-  const headingClip = reducedMotion ? 0 : Math.min(Math.max((scrollProgress - 0.06) / 0.18, 0), 1) * 100;
+  const headingSink = reducedMotion ? 0 : Math.min(progress / 0.3, 1) * 52;
+  const headingClip = reducedMotion
+    ? 0
+    : Math.min(Math.max((progress - 0.06) / 0.18, 0), 1) * 100;
 
   const activeTimeLabel =
-    lightBlend < 0.33 ? '16:40 · Дневной свет' : lightBlend < 0.72 ? '19:15 · Сумерки' : '21:30 · Ночной сценарий';
+    lightBlend < 0.33
+      ? '16:40 · Дневной свет'
+      : lightBlend < 0.72
+        ? '19:15 · Сумерки'
+        : '21:30 · Ночной сценарий';
 
   return (
     <section
       id="top"
       ref={containerRef}
-      className="relative h-[195vh] md:h-[235vh] bg-[#090A0C]"
+      className="relative h-[490vh] bg-[#090A0C]"
       aria-label="Вилла Скала 01 — смена дневного и ночного освещения при прокрутке"
     >
-      <div className="sticky top-0 h-screen w-full overflow-hidden">
-        {/* Layer 1: Daylight cliffside house base */}
+      <div ref={stageRef} className="sticky top-0 h-screen w-full overflow-hidden">
+        {/* Layer 1: Night cliffside house base — camera target */}
         <div
           className="absolute inset-0 will-change-transform"
           style={{
-            transform: `translate3d(0, ${mediaShiftY}px, 0) scale(${mediaScale})`,
-          }}
-        >
-          <ArchitecturalImage
-            src={HERO_ASSETS.day}
-            alt="Консольная вилла SKALA из архитектурного бетона и стекла на краю скалы при дневном свете"
-            loading="eager"
-            className="w-full h-full object-cover object-center"
-            fallbackTitle="Вилла Скала 01 — Дневной свет"
-          />
-        </div>
-
-        {/* Layer 2: Pixel-aligned twilight & illuminated night cross-fade */}
-        <div
-          className="absolute inset-0 will-change-transform"
-          style={{
-            opacity: lightBlend,
-            transform: `translate3d(0, ${mediaShiftY}px, 0) scale(${mediaScale})`,
+            transform: cameraTransform,
+            transformOrigin: cameraOrigin,
           }}
         >
           <ArchitecturalImage
@@ -117,11 +353,57 @@ export function CliffsideScrollHero({
           />
         </div>
 
-        {/* Layer 3: Dynamic atmospheric depth & warm architectural glow overlay */}
+        {/* Layer 2: Interior revealed through the projected glazing polygon */}
+        <div
+          aria-label="Интерьер двухсветной гостиной Виллы Скала 01"
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+          style={{
+            clipPath: reducedMotion ? 'none' : clipPathValue,
+            WebkitClipPath: reducedMotion ? 'none' : clipPathValue,
+            opacity: reducedInteriorOpacity,
+          }}
+        >
+          <div
+            className="absolute inset-0 will-change-transform"
+            style={{
+              transform: roomTransform,
+              transformOrigin: '50% 50%',
+            }}
+          >
+            <ArchitecturalImage
+              src={HERO_ASSETS.interior}
+              alt="Двухсветная гостиная с камином из сланца и видом на скалистый берег"
+              loading="lazy"
+              className="w-full h-full object-cover object-center"
+              fallbackTitle="Гостиная Виллы Скала 01"
+            />
+          </div>
+        </div>
+
+        {/* Layer 3: Daylight cliffside house base — fades out into night */}
+        <div
+          className="absolute inset-0 will-change-transform"
+          style={{
+            opacity: 1 - lightBlend,
+            transform: cameraTransform,
+            transformOrigin: cameraOrigin,
+          }}
+        >
+          <ArchitecturalImage
+            src={HERO_ASSETS.day}
+            alt="Консольная вилла SKALA из архитектурного бетона и стекла на краю скалы при дневном свете"
+            loading="eager"
+            className="w-full h-full object-cover object-center"
+            fallbackTitle="Вилла Скала 01 — Дневной свет"
+          />
+        </div>
+
+        {/* Layer 4: Dynamic atmospheric depth & warm architectural glow overlay */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
           style={{
+            opacity: overlayVisibility,
             background:
               'linear-gradient(105deg, rgba(9,10,12,0.58) 0%, rgba(9,10,12,0.25) 40%, rgba(9,10,12,0.03) 100%)',
           }}
@@ -130,16 +412,18 @@ export function CliffsideScrollHero({
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
           style={{
+            opacity: overlayVisibility,
             background:
               'linear-gradient(to top, rgba(9,10,12,0.68) 0%, rgba(9,10,12,0.12) 28%, transparent 58%)',
           }}
         />
 
-        {/* Layer 4: Subtle architectural sightlines moving at distinct parallax depth */}
+        {/* Layer 5: Subtle architectural sightlines moving at distinct parallax depth */}
         <div
           aria-hidden="true"
           className="pointer-events-none hidden lg:block absolute inset-x-12 top-24 bottom-24 border-x border-white/[0.06] will-change-transform"
           style={{
+            opacity: overlayVisibility,
             transform: `translate3d(0, ${horizonShiftY}px, 0) scale(${frameScale})`,
           }}
         >
@@ -150,9 +434,18 @@ export function CliffsideScrollHero({
         </div>
 
         {/* Main Hero Editorial Content Stage */}
-        <div className="relative z-10 h-full max-w-[1440px] mx-auto px-6 lg:px-12 flex flex-col justify-between pt-24 pb-24 md:pb-10">
+        <div
+          className="relative z-10 h-full max-w-[1440px] mx-auto px-6 lg:px-12 flex flex-col justify-between pt-24 pb-24 md:pb-10"
+          style={{
+            opacity: overlayVisibility,
+            visibility: overlayVisibility > 0 ? 'visible' : 'hidden',
+          }}
+        >
           {/* Top quiet architectural coordinate line */}
-          <div className="flex items-center justify-end text-xs text-[#D6D3CD]/85">
+          <div
+            className="flex items-center justify-end text-xs text-[#D6D3CD]/85"
+            style={{ opacity: overlayVisibility }}
+          >
             <span className="hidden sm:block font-mono text-xs tabular-nums text-[#D6D3CD]/80">
               {activeTimeLabel}
             </span>
@@ -174,6 +467,7 @@ export function CliffsideScrollHero({
               <h1
                 className="font-display font-normal text-[#F4F2EE] leading-[1.03] tracking-[-0.015em] text-[clamp(2.65rem,5.4vw,4.9rem)] will-change-transform"
                 style={{
+                  opacity: overlayVisibility,
                   transform: `translate3d(0, ${headingSink}px, 0)`,
                   clipPath: reducedMotion ? 'none' : `polygon(0 0, 100% 0, 100% ${100 - headingClip}%, 52% ${100 - headingClip + Math.min(headingClip, 100 - headingClip) * 0.15}%, 0 ${100 - headingClip + Math.min(headingClip, 100 - headingClip) * 0.3}%)`,
                 }}
@@ -203,24 +497,26 @@ export function CliffsideScrollHero({
                 pointerEvents: nightCopyOpacity > 0.25 ? 'auto' : 'none',
               }}
             >
-              <p className="text-xs sm:text-sm font-medium text-[#C9975B] mb-4">
-                Вилла Скала 01 · Вечерний сценарий
-              </p>
-              <h2 className="font-display font-normal text-[#F4F2EE] leading-[1.05] tracking-[-0.015em] text-[clamp(2.4rem,4.8vw,4.3rem)]">
-                Свет как часть конструкции
-              </h2>
-              <p className="mt-5 text-sm sm:text-base text-[#D6D3CD] leading-relaxed max-w-md">
-                После заката архитектура раскрывается в новом свете.
-              </p>
+              <div style={{ opacity: overlayVisibility }}>
+                <p className="text-xs sm:text-sm font-medium text-[#C9975B] mb-4">
+                  Вилла Скала 01 · Вечерний сценарий
+                </p>
+                <h2 className="font-display font-normal text-[#F4F2EE] leading-[1.05] tracking-[-0.015em] text-[clamp(2.4rem,4.8vw,4.3rem)]">
+                  Свет как часть конструкции
+                </h2>
+                <p className="mt-5 text-sm sm:text-base text-[#D6D3CD] leading-relaxed max-w-md">
+                  После заката архитектура раскрывается в новом свете.
+                </p>
 
-              <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs sm:text-sm font-mono tabular-nums text-[#F4F2EE]/90">
-                <span>480 м²</span>
-                <span aria-hidden="true" className="text-[#C9975B]">·</span>
-                <span>Консоль 9,4 м</span>
-                <span aria-hidden="true" className="text-[#C9975B]">·</span>
-                <span>Панорама 270°</span>
-                <span aria-hidden="true" className="text-[#C9975B]">·</span>
-                <span>Свет 2700K</span>
+                <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs sm:text-sm font-mono tabular-nums text-[#F4F2EE]/90">
+                  <span>480 м²</span>
+                  <span aria-hidden="true" className="text-[#C9975B]">·</span>
+                  <span>Консоль 9,4 м</span>
+                  <span aria-hidden="true" className="text-[#C9975B]">·</span>
+                  <span>Панорама 270°</span>
+                  <span aria-hidden="true" className="text-[#C9975B]">·</span>
+                  <span>Свет 2700K</span>
+                </div>
               </div>
 
               <div className="mt-7">

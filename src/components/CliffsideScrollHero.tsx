@@ -150,7 +150,7 @@ export function CliffsideScrollHero({
         </div>
 
         {/* Main Hero Editorial Content Stage */}
-        <div className="relative z-10 h-full max-w-[1440px] mx-auto px-6 lg:px-12 flex flex-col justify-between pt-24 pb-8 md:pb-10">
+        <div className="relative z-10 h-full max-w-[1440px] mx-auto px-6 lg:px-12 flex flex-col justify-between pt-24 pb-24 md:pb-10">
           {/* Top quiet architectural coordinate line */}
           <div className="flex items-center justify-end text-xs text-[#D6D3CD]/85">
             <span className="hidden sm:block font-mono text-xs tabular-nums text-[#D6D3CD]/80">

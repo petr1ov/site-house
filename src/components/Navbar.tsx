@@ -18,19 +18,22 @@ export function Navbar({ onOpenInquiry }: NavbarProps) {
 
   useEffect(() => {
     const handleScroll = () => {
-      setScrolled(window.scrollY > 36);
+      setScrolled(window.scrollY > 120);
     };
     handleScroll();
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  const isVisible = scrolled || mobileMenuOpen;
+
   return (
     <header
-      className={`fixed top-0 inset-x-0 z-50 transition-colors duration-200 ${
-        scrolled || mobileMenuOpen
-          ? 'bg-[#090A0C]/88 backdrop-blur-md border-b border-white/[0.08]'
-          : 'bg-gradient-to-b from-[#090A0C]/75 to-transparent border-b border-transparent'
+      aria-hidden={!isVisible}
+      className={`fixed top-0 inset-x-0 z-50 bg-[#090A0C]/88 backdrop-blur-md border-b border-white/[0.08] transition-all duration-300 ease-out ${
+        isVisible
+          ? 'translate-y-0 opacity-100 pointer-events-auto'
+          : '-translate-y-full opacity-0 pointer-events-none'
       }`}
     >
       <div className="max-w-[1440px] mx-auto px-6 lg:px-12 h-16 flex items-center justify-between gap-8">

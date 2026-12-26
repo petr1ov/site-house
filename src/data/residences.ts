@@ -38,9 +38,12 @@ export interface ResidenceProject {
 export const HERO_ASSETS = {
   day: '/src/assets/images/cliff_villa_day_1797775209219.jpg',
   dayFg: '/src/assets/images/cliff_villa_day_fg_v2.png',
-  night: '/src/assets/images/cliff_villa_night_1797775207438.jpg',
-  nightFg: '/src/assets/images/cliff_villa_night_fg_v2.png',
+  evening: '/src/assets/images/villa_exact_evening_1798281013085.jpg',
+  eveningFg: '/src/assets/images/villa_exact_evening_fg.png',
+  night: '/src/assets/images/villa_exact_night_1798281012585.jpg',
+  nightFg: '/src/assets/images/villa_exact_night_fg.png',
   threshold: '/src/assets/images/cliff_villa_threshold_1798025483182.jpg',
+  portalAperture: '/src/assets/images/villa_portal_aperture_fg.png',
   interior: '/src/assets/images/monolith_interior_salon_1797775208828.jpg',
   terrace: '/src/assets/images/cliff_terrace_pool_1797775209164.jpg',
 } as const;
